@@ -1,0 +1,41 @@
+# Hackathon session logger local state
+cyhi-logs/.local/
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+venv/
+.venv/
+env/
+
+# Node / Vite frontend
+node_modules/
+frontend/dist/
+dist/
+.vite/
+
+# Environment variables (keep *.env.example tracked)
+.env
+.env.*
+!.env.example
+
+# Local SQLite DB & uploaded files
+*.db
+*.sqlite
+*.sqlite3
+backend/uploads/
+uploads/
+
+# Model weights & local archives
+*.pt
+*.bin
+*.safetensors
+*.zip
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
