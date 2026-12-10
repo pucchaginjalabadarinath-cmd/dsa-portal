@@ -61,6 +61,16 @@ def _local_download(url: str) -> bytes:
 
 
 # ---------- supabase storage backend ----------
+def _sb_headers(content_type=None):
+    # New-style sb_secret_ keys go in the apikey header; sending the same
+    # value as Bearer too keeps older gateways happy.
+    key = SUPABASE_SERVICE_KEY
+    headers = {"apikey": key, "Authorization": f"Bearer {key}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
+
+
 def _supabase_upload(bucket: str, safe_name: str, file_bytes: bytes) -> str:
     import requests
 
@@ -68,21 +78,20 @@ def _supabase_upload(bucket: str, safe_name: str, file_bytes: bytes) -> str:
         raise RuntimeError("SUPABASE_URL / SUPABASE_SERVICE_KEY not configured")
     endpoint = f"{SUPABASE_URL}/storage/v1/object/{bucket}/{safe_name}"
     resp = requests.post(
-        endpoint,
-        headers={
-            "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
-            "Content-Type": "application/octet-stream",
-        },
-        data=file_bytes,
-        timeout=30,
+        endpoint, headers=_sb_headers("application/octet-stream"),
+        data=file_bytes, timeout=30,
     )
-    resp.raise_for_status()
-    return f"{SUPABASE_URL}/storage/v1/object/public/{bucket}/{safe_name}"
+    if not resp.ok:
+        raise RuntimeError(f"Supabase upload failed {resp.status_code}: {resp.text}")
+    # Buckets are private, so we store the authenticated path;
+    # _supabase_download adds the key when reading it back.
+    return endpoint
 
 
 def _supabase_download(url: str) -> bytes:
     import requests
 
-    resp = requests.get(url, timeout=30)
-    resp.raise_for_status()
+    resp = requests.get(url, headers=_sb_headers(), timeout=30)
+    if not resp.ok:
+        raise RuntimeError(f"Supabase download failed {resp.status_code}: {resp.text}")
     return resp.content
