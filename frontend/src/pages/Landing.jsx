@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 import { getStoredUser } from "../api/client";
 
-const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000";
+const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://localhost:8000").replace(/\/+$/, "");
 
 export default function Landing() {
   const user = getStoredUser();
@@ -18,7 +18,7 @@ export default function Landing() {
 
   useEffect(() => {
     let active = true;
-    fetch(`${API_BASE}/health`)
+    fetch(`${API_BASE}/openapi.json`)
       .then((res) => {
         if (active) setApiOnline(res.ok);
       })
