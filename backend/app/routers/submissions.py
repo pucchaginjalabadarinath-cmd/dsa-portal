@@ -1,10 +1,10 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, Request
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import Submission, Question, Assignment, User
+from app.models import Submission, Question, Assignment, User, FlagSummary
 from app.schemas import SubmissionOut, SubmissionGradeUpdate, StudentSubmissionItem
 from app.auth import require_role
 from app.storage import upload_file, download_file
@@ -30,6 +30,7 @@ def _read_code_safe(file_url: str) -> str:
 @router.post("/questions/{question_id}/submissions", response_model=SubmissionOut)
 async def submit_solution(
     question_id: int,
+    request: Request,
     language: str = Form("cpp"),
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
@@ -54,6 +55,14 @@ async def submit_solution(
         if isinstance(s, dict) and "name" in s and "points" in s
     }
 
+    device_id = (request.headers.get("X-Device-ID") or "").strip() or None
+    forwarded = request.headers.get("X-Forwarded-For")
+    submit_ip = (
+        forwarded.split(",")[0].strip()
+        if forwarded
+        else (request.client.host if request.client else None)
+    )
+
     existing = (
         db.query(Submission)
         .filter(Submission.question_id == question_id, Submission.student_id == user.id)
@@ -65,24 +74,71 @@ async def submit_solution(
         existing.submitted_at = datetime.utcnow()
         existing.awarded_points = question.max_points
         existing.section_scores = initial_section_scores
+        existing.device_id = device_id
+        existing.submit_ip = submit_ip
         db.commit()
         db.refresh(existing)
-        out = SubmissionOut.model_validate(existing)
-        out.code_content = code_text
-        return out
+        saved_sub = existing
+    else:
+        saved_sub = Submission(
+            question_id=question_id,
+            student_id=user.id,
+            file_url=file_url,
+            language=language,
+            awarded_points=question.max_points,
+            section_scores=initial_section_scores,
+            device_id=device_id,
+            submit_ip=submit_ip,
+        )
+        db.add(saved_sub)
+        db.commit()
+        db.refresh(saved_sub)
 
-    submission = Submission(
-        question_id=question_id,
-        student_id=user.id,
-        file_url=file_url,
-        language=language,
-        awarded_points=question.max_points,
-        section_scores=initial_section_scores,
-    )
-    db.add(submission)
-    db.commit()
-    db.refresh(submission)
-    out = SubmissionOut.model_validate(submission)
+    if device_id:
+        other_sub = (
+            db.query(Submission)
+            .filter(
+                Submission.question_id == question_id,
+                Submission.student_id != user.id,
+                Submission.device_id == device_id,
+            )
+            .first()
+        )
+        if other_sub:
+            other_user = db.query(User).filter(User.id == other_sub.student_id).first()
+            delta_minutes = int(
+                abs((_naive(saved_sub.submitted_at) - _naive(other_sub.submitted_at)).total_seconds()) // 60
+            )
+            other_label = other_user.email if other_user else str(other_sub.student_id)
+            metadata_str = f"Shared device fingerprint with {other_label}, \u0394t={delta_minutes}m"
+            flag = (
+                db.query(FlagSummary)
+                .filter(FlagSummary.question_id == question_id, FlagSummary.student_id == user.id)
+                .first()
+            )
+            if flag:
+                flag.flag_reason = "SHARED_DEVICE"
+                flag.forensic_metadata = metadata_str
+                if not flag.top_matched_peer_id:
+                    flag.top_matched_peer_id = other_sub.student_id
+                flag.total_score = max(flag.total_score, 1.0)
+            else:
+                db.add(
+                    FlagSummary(
+                        student_id=user.id,
+                        question_id=question_id,
+                        total_score=1.0,
+                        peer_weight_pct=0.0,
+                        ai_ref_weight_pct=0.0,
+                        perplexity_weight_pct=0.0,
+                        top_matched_peer_id=other_sub.student_id,
+                        flag_reason="SHARED_DEVICE",
+                        forensic_metadata=metadata_str,
+                    )
+                )
+            db.commit()
+
+    out = SubmissionOut.model_validate(saved_sub)
     out.code_content = code_text
     return out
 

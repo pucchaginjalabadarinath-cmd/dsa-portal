@@ -85,6 +85,8 @@ class Submission(Base):
     submitted_at = Column(DateTime, default=datetime.utcnow)
     awarded_points = Column(Integer, nullable=True)
     section_scores = Column(JSON, default=dict)
+    device_id = Column(String, nullable=True)
+    submit_ip = Column(String, nullable=True)
 
     question = relationship("Question", back_populates="submissions")
     student = relationship("User", back_populates="submissions")
@@ -141,4 +143,7 @@ class FlagSummary(Base):
     perplexity_weight_pct = Column(Float, nullable=False, default=0.0)
     top_matched_peer_id = Column(Integer, ForeignKey("users.id"), nullable=True)
     status = Column(Enum(FlagStatusEnum), nullable=False, default=FlagStatusEnum.pending)
+    flag_reason = Column(String, nullable=True)
+    forensic_metadata = Column(Text, nullable=True)
+    ai_investigation_report = Column(Text, nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow)

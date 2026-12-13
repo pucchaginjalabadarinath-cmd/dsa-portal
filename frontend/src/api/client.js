@@ -5,6 +5,19 @@ const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || "http://localhost:8000
 
 const TOKEN_KEY = "dsa_portal_token";
 const USER_KEY = "dsa_portal_user";
+const DEVICE_ID_KEY = "cf_device_id";
+
+export function getDeviceId() {
+  let id = localStorage.getItem(DEVICE_ID_KEY);
+  if (!id) {
+    id =
+      typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+        ? crypto.randomUUID()
+        : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+    localStorage.setItem(DEVICE_ID_KEY, id);
+  }
+  return id;
+}
 
 export function getToken() {
   return localStorage.getItem(TOKEN_KEY);
@@ -33,8 +46,8 @@ class ApiError extends Error {
   }
 }
 
-async function request(path, { method = "GET", body, isForm = false } = {}) {
-  const headers = {};
+async function request(path, { method = "GET", body, isForm = false, extraHeaders = {} } = {}) {
+  const headers = { ...extraHeaders };
   const token = getToken();
   if (token) headers["Authorization"] = `Bearer ${token}`;
   if (body && !isForm) headers["Content-Type"] = "application/json";
@@ -98,7 +111,12 @@ export const uploadSubmission = (questionId, { file, language = "cpp" }) => {
   const form = new FormData();
   form.append("file", file);
   form.append("language", language);
-  return request(`/questions/${questionId}/submissions`, { method: "POST", body: form, isForm: true });
+  return request(`/questions/${questionId}/submissions`, {
+    method: "POST",
+    body: form,
+    isForm: true,
+    extraHeaders: { "X-Device-ID": getDeviceId() },
+  });
 };
 
 export const getMySubmission = (questionId) => request(`/questions/${questionId}/submissions/me`);
@@ -136,6 +154,7 @@ export const getFlags = (questionId) => request(`/questions/${questionId}/flags`
 export const updateFlagStatus = (flagId, status) =>
   request(`/flags/${flagId}`, { method: "PATCH", body: { status } });
 export const getDiff = (flagId, against = "peer") => request(`/flags/${flagId}/diff?against=${against}`);
+export const investigateFlag = (flagId) => request(`/flags/${flagId}/investigate`, { method: "POST" });
 
 export { ApiError };
 

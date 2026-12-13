@@ -137,6 +137,9 @@ class FlagSummaryOut(BaseModel):
     top_matched_peer_id: Optional[int] = None
     top_matched_peer_name: Optional[str] = None
     status: FlagStatusEnum
+    flag_reason: Optional[str] = None
+    forensic_metadata: Optional[str] = None
+    ai_investigation_report: Optional[str] = None
     created_at: datetime
 
 
@@ -154,6 +157,17 @@ class DiffPairOut(BaseModel):
     regions_a: List[MatchRegion]
     regions_b: List[MatchRegion]
     score: float
+    flag_reason: Optional[str] = None
+    forensic_metadata: Optional[str] = None
+    ai_investigation_report: Optional[str] = None
+
+
+class InvestigationReport(BaseModel):
+    evidence_summary: str
+    matching_patterns: list[str]
+    renaming_vs_logic: str
+    boilerplate_caveat: str
+    suggested_viva_question: str
 
 
 class RunAnalysisResponse(BaseModel):

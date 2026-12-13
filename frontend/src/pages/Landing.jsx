@@ -342,16 +342,16 @@ export default function Landing() {
 
             <div className="grid grid-cols-3 divide-x divide-[#D4D4D8]">
               <div className="pr-4">
-                <div className="font-mono text-3xl font-bold text-[#09090B]">3+</div>
-                <div className="text-xs text-[#52525B] mt-1">Detection Signals</div>
+                <div className="font-mono text-3xl font-bold text-[#09090B]">4</div>
+                <div className="text-xs text-[#52525B] mt-1">Forensic Signals</div>
               </div>
               <div className="px-4">
-                <div className="font-mono text-3xl font-bold text-[#09090B]">99%+</div>
-                <div className="text-xs text-[#52525B] mt-1">Analysis Accuracy*</div>
+                <div className="font-mono text-3xl font-bold text-[#09090B]">0.71</div>
+                <div className="text-xs text-[#52525B] mt-1">Combined F1 (N=60)*</div>
               </div>
               <div className="pl-4">
-                <div className="font-mono text-3xl font-bold text-[#09090B]">100%</div>
-                <div className="text-xs text-[#52525B] mt-1">Transparent Results</div>
+                <div className="font-mono text-3xl font-bold text-[#09090B]">-21%</div>
+                <div className="text-xs text-[#52525B] mt-1">False Positive Drop*</div>
               </div>
             </div>
 
