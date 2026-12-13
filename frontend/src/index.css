@@ -3,5 +3,11 @@
 @tailwind utilities;
 
 body {
-  font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+  font-family: "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  background-color: #F4F4F0;
+  color: #09090B;
+}
+
+code, pre, .font-mono {
+  font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
 }

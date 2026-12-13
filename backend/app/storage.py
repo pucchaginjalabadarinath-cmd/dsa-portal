@@ -11,6 +11,7 @@ Two backends, picked by STORAGE_BACKEND env var:
 import os
 import uuid
 from pathlib import Path
+from typing import Optional
 
 STORAGE_BACKEND = os.environ.get("STORAGE_BACKEND", "local")
 LOCAL_STORAGE_ROOT = Path(os.environ.get("LOCAL_STORAGE_ROOT", "./uploads")).resolve()
@@ -39,6 +40,43 @@ def download_file(url: str) -> bytes:
     if STORAGE_BACKEND == "supabase" and SUPABASE_URL and url.startswith(SUPABASE_URL):
         return _supabase_download(url)
     return _local_download(url)
+
+
+def create_signed_url(bucket: str, path: str, expires_in: int = 3600) -> Optional[str]:
+    """Return a signed URL for Supabase Storage, or a local /files/... URL in dev mode."""
+    if not path:
+        return None
+    if STORAGE_BACKEND != "supabase" or not (SUPABASE_URL and SUPABASE_SERVICE_KEY):
+        if path.startswith("http://") or path.startswith("https://"):
+            return path
+        if path.startswith("/files/"):
+            return f"{PUBLIC_BASE_URL}{path}"
+        return f"{PUBLIC_BASE_URL}/files/{bucket}/{path.lstrip('/')}"
+
+    import requests
+
+    marker = f"/{bucket}/"
+    obj_path = path.split(marker, 1)[1] if marker in path else path.lstrip("/")
+    endpoint = f"{SUPABASE_URL}/storage/v1/object/sign/{bucket}/{obj_path}"
+    try:
+        resp = requests.post(
+            endpoint,
+            headers={
+                "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
+                "Content-Type": "application/json",
+            },
+            json={"expiresIn": expires_in},
+            timeout=15,
+        )
+        resp.raise_for_status()
+        signed_path = resp.json().get("signedURL") or resp.json().get("signedUrl")
+        if signed_path:
+            if signed_path.startswith("http"):
+                return signed_path
+            return f"{SUPABASE_URL}/storage/v1{signed_path}"
+    except Exception:
+        pass
+    return path
 
 
 # ---------- local disk backend ----------

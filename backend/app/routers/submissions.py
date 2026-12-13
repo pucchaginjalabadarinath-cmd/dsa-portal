@@ -5,9 +5,9 @@ from sqlalchemy.orm import Session
 
 from app.db import get_db
 from app.models import Submission, Question, Assignment, User
-from app.schemas import SubmissionOut
-from app.auth import require_role, get_current_user
-from app.storage import upload_file
+from app.schemas import SubmissionOut, SubmissionGradeUpdate, StudentSubmissionItem
+from app.auth import require_role
+from app.storage import upload_file, download_file
 
 router = APIRouter(tags=["submissions"])
 
@@ -17,6 +17,14 @@ def _naive(dt: datetime) -> datetime:
     if dt.tzinfo is not None:
         return dt.astimezone(timezone.utc).replace(tzinfo=None)
     return dt
+
+
+def _read_code_safe(file_url: str) -> str:
+    try:
+        raw = download_file(file_url)
+        return raw.decode("utf-8", errors="replace")
+    except Exception:
+        return ""
 
 
 @router.post("/questions/{question_id}/submissions", response_model=SubmissionOut)
@@ -36,7 +44,15 @@ async def submit_solution(
     if now > _naive(assignment.deadline):
         raise HTTPException(status_code=400, detail="Deadline has passed")
 
-    file_url = upload_file("submissions", file.filename, await file.read())
+    raw_bytes = await file.read()
+    file_url = upload_file("submissions", file.filename, raw_bytes)
+    code_text = raw_bytes.decode("utf-8", errors="replace")
+
+    initial_section_scores = {
+        s["name"]: s["points"]
+        for s in (question.sections or [])
+        if isinstance(s, dict) and "name" in s and "points" in s
+    }
 
     existing = (
         db.query(Submission)
@@ -44,24 +60,31 @@ async def submit_solution(
         .first()
     )
     if existing:
-        # Resubmission before the deadline overwrites the previous file.
         existing.file_url = file_url
         existing.language = language
         existing.submitted_at = datetime.utcnow()
+        existing.awarded_points = question.max_points
+        existing.section_scores = initial_section_scores
         db.commit()
         db.refresh(existing)
-        return existing
+        out = SubmissionOut.model_validate(existing)
+        out.code_content = code_text
+        return out
 
     submission = Submission(
         question_id=question_id,
         student_id=user.id,
         file_url=file_url,
         language=language,
+        awarded_points=question.max_points,
+        section_scores=initial_section_scores,
     )
     db.add(submission)
     db.commit()
     db.refresh(submission)
-    return submission
+    out = SubmissionOut.model_validate(submission)
+    out.code_content = code_text
+    return out
 
 
 @router.get("/questions/{question_id}/submissions/me", response_model=SubmissionOut | None)
@@ -75,4 +98,56 @@ def my_submission(
         .filter(Submission.question_id == question_id, Submission.student_id == user.id)
         .first()
     )
+    if not submission:
+        return None
+    out = SubmissionOut.model_validate(submission)
+    out.code_content = _read_code_safe(submission.file_url)
+    return out
+
+
+@router.get("/questions/{question_id}/submissions", response_model=list[StudentSubmissionItem])
+def list_question_submissions(
+    question_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("professor", "ta")),
+):
+    rows = (
+        db.query(Submission, User)
+        .join(User, Submission.student_id == User.id)
+        .filter(Submission.question_id == question_id)
+        .order_by(Submission.submitted_at.asc())
+        .all()
+    )
+    results = []
+    for sub, student in rows:
+        results.append(
+            StudentSubmissionItem(
+                id=sub.id,
+                student_id=student.id,
+                student_name=student.name,
+                student_email=student.email,
+                language=sub.language,
+                submitted_at=sub.submitted_at,
+                awarded_points=sub.awarded_points,
+                section_scores=sub.section_scores or {},
+                code_content=_read_code_safe(sub.file_url),
+            )
+        )
+    return results
+
+
+@router.patch("/submissions/{submission_id}/grade", response_model=SubmissionOut)
+def grade_submission(
+    submission_id: int,
+    payload: SubmissionGradeUpdate,
+    db: Session = Depends(get_db),
+    user: User = Depends(require_role("professor", "ta")),
+):
+    submission = db.query(Submission).filter(Submission.id == submission_id).first()
+    if not submission:
+        raise HTTPException(status_code=404, detail="Submission not found")
+    submission.section_scores = payload.section_scores
+    submission.awarded_points = payload.awarded_points
+    db.commit()
+    db.refresh(submission)
     return submission

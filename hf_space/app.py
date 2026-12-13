@@ -6,15 +6,18 @@ Deploy: create a new HF Space, SDK = "Docker", CPU Basic (free tier, no
 card). Push this folder's app.py + Dockerfile + requirements.txt as the
 Space's repo root.
 """
+import hmac
 import math
+import os
 from typing import List
 
 import torch
-from fastapi import FastAPI
+from fastapi import FastAPI, Header, HTTPException
 from pydantic import BaseModel
 from transformers import AutoModelForCausalLM, AutoTokenizer
 
 MODEL_NAME = "NinedayWang/PolyCoder-160M"
+SCORER_SECRET = os.getenv("SCORER_SECRET", "")
 
 app = FastAPI(title="PolyCoder Perplexity Scorer")
 
@@ -46,7 +49,12 @@ def _line_perplexity(line: str) -> float | None:
 
 
 @app.post("/score", response_model=ScoreResponse)
-def score(req: ScoreRequest):
+def score(
+    req: ScoreRequest,
+    x_scorer_secret: str | None = Header(default=None, alias="X-Scorer-Secret"),
+):
+    if SCORER_SECRET and not hmac.compare_digest(x_scorer_secret or "", SCORER_SECRET):
+        raise HTTPException(status_code=401, detail="Invalid scorer secret")
     lines: List[str] = [ln for ln in req.code.splitlines() if ln.strip()]
     scores = [s for s in (_line_perplexity(ln) for ln in lines) if s is not None]
     if not scores:

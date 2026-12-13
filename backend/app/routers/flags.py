@@ -6,7 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks
 from sqlalchemy.orm import Session
 
 from app.db import get_db, SessionLocal
-from app.models import FlagSummary, User, Submission, Question, SimilarityPair, AiSimilarity
+from app.models import FlagSummary, FlagStatusEnum, User, Submission, Question, SimilarityPair, AiSimilarity
 from app.schemas import FlagSummaryOut, FlagStatusUpdate, RunAnalysisResponse, DiffPairOut
 from app.auth import require_role
 from app.storage import download_file
@@ -75,6 +75,15 @@ def update_flag_status(
     if not flag:
         raise HTTPException(status_code=404, detail="Flag not found")
     flag.status = payload.status
+    if payload.status == FlagStatusEnum.reviewed:
+        submission = (
+            db.query(Submission)
+            .filter(Submission.question_id == flag.question_id, Submission.student_id == flag.student_id)
+            .first()
+        )
+        if submission:
+            submission.awarded_points = 0
+            submission.section_scores = {}
     db.commit()
     db.refresh(flag)
     out = FlagSummaryOut.model_validate(flag)

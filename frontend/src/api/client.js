@@ -59,6 +59,9 @@ async function request(path, { method = "GET", body, isForm = false } = {}) {
   return res.json();
 }
 
+// ---------- health ----------
+export const getHealth = () => request("/health");
+
 // ---------- auth ----------
 export const signup = (payload) => request("/signup", { method: "POST", body: payload });
 export const login = (payload) => request("/login", { method: "POST", body: payload });
@@ -66,6 +69,7 @@ export const getMe = () => request("/me");
 
 // ---------- assignments ----------
 export const getAssignments = () => request("/assignments");
+export const getAssignment = (assignmentId) => request(`/assignments/${assignmentId}`);
 
 export const createAssignment = ({ title, deadline, pdf }) => {
   const form = new FormData();
@@ -76,11 +80,15 @@ export const createAssignment = ({ title, deadline, pdf }) => {
 };
 
 export const getQuestions = (assignmentId) => request(`/assignments/${assignmentId}/questions`);
+export const getQuestion = (assignmentId, questionId) =>
+  request(`/assignments/${assignmentId}/questions/${questionId}`);
 
-export const addQuestion = (assignmentId, { number, description, aiReference }) => {
+export const addQuestion = (assignmentId, { number, description, maxPoints = 100, sections = [], aiReference }) => {
   const form = new FormData();
   form.append("number", number);
   form.append("description", description);
+  form.append("max_points", String(maxPoints));
+  form.append("sections", JSON.stringify(sections));
   form.append("ai_reference", aiReference);
   return request(`/assignments/${assignmentId}/questions`, { method: "POST", body: form, isForm: true });
 };
@@ -94,6 +102,33 @@ export const uploadSubmission = (questionId, { file, language = "cpp" }) => {
 };
 
 export const getMySubmission = (questionId) => request(`/questions/${questionId}/submissions/me`);
+export const gradeSubmission = (submissionId, { section_scores, awarded_points }) =>
+  request(`/submissions/${submissionId}/grade`, {
+    method: "PATCH",
+    body: { section_scores, awarded_points },
+  });
+
+// ---------- analytics & export ----------
+export const getStudentStats = () => request("/students/me/stats");
+export const getRankings = () => request("/rankings");
+export const getStudentAttendance = () => request("/students/me/attendance");
+
+export async function downloadAssignmentCsv(assignmentId) {
+  const headers = {};
+  const token = getToken();
+  if (token) headers["Authorization"] = `Bearer ${token}`;
+  const res = await fetch(`${API_BASE_URL}/assignments/${assignmentId}/export.csv`, { headers });
+  if (!res.ok) throw new ApiError("Export failed", res.status, null);
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `assignment_${assignmentId}_export.csv`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
 
 // ---------- flags ----------
 export const runAnalysis = (questionId) => request(`/questions/${questionId}/run-analysis`, { method: "POST" });
@@ -103,3 +138,8 @@ export const updateFlagStatus = (flagId, status) =>
 export const getDiff = (flagId, against = "peer") => request(`/flags/${flagId}/diff?against=${against}`);
 
 export { ApiError };
+
+export function getQuestionSubmissions(questionId) {
+  return request(`/questions/${questionId}/submissions`);
+}
+

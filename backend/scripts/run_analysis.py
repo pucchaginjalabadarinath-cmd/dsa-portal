@@ -9,6 +9,7 @@ Importable as `run_analysis(question_id, db)` for the background task in
 routers/flags.py — one implementation, not two.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import sys
@@ -42,16 +43,30 @@ def run_analysis(question_id: int, db: Session) -> dict:
         return {"question_id": question_id, "flagged": 0, "message": "No submissions to analyze"}
 
     # Download every submission + the AI reference into local tempfiles
-    # (copydetect and the perplexity model both need real file paths).
+    # concurrently (copydetect and the perplexity model both need real file paths).
     tmp_paths = {}
-    for s in submissions:
-        suffix = Path(s.file_url).suffix or ".txt"
-        tmp_paths[s.student_id] = _to_tempfile(download_file(s.file_url), suffix)
-
     reference_tmp_path = None
-    if question.ai_reference_url:
-        ref_suffix = Path(question.ai_reference_url).suffix or ".txt"
-        reference_tmp_path = _to_tempfile(download_file(question.ai_reference_url), ref_suffix)
+
+    def _download_submission(sub):
+        suffix = Path(sub.file_url).suffix or ".txt"
+        return sub.student_id, _to_tempfile(download_file(sub.file_url), suffix)
+
+    def _download_reference(ref_url: str):
+        ref_suffix = Path(ref_url).suffix or ".txt"
+        return _to_tempfile(download_file(ref_url), ref_suffix)
+
+    with ThreadPoolExecutor(max_workers=5) as pool:
+        sub_futures = [pool.submit(_download_submission, s) for s in submissions]
+        ref_future = (
+            pool.submit(_download_reference, question.ai_reference_url)
+            if question.ai_reference_url
+            else None
+        )
+        for fut in sub_futures:
+            sid, path = fut.result()
+            tmp_paths[sid] = path
+        if ref_future is not None:
+            reference_tmp_path = ref_future.result()
 
     try:
         # --- idempotency: delete-then-insert for this question ---
@@ -95,8 +110,18 @@ def run_analysis(question_id: int, db: Session) -> dict:
                 ))
                 ai_ref_similarity_by_student[row["student_id"]] = row["score"]
 
-        # --- 3. perplexity, z-scored against the class ---
-        class_stats = {sid: perplexity_service.file_stats(path) for sid, path in tmp_paths.items()}
+        # --- 3. perplexity, z-scored against the class (concurrent) ---
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            ppl_futures = {
+                sid: pool.submit(perplexity_service.file_stats, path)
+                for sid, path in tmp_paths.items()
+            }
+            class_stats = {sid: fut.result() for sid, fut in ppl_futures.items()}
+        question.scorer_status = (
+            "ok"
+            if class_stats and all(s.get("ok", True) for s in class_stats.values())
+            else "offline"
+        )
         perplexity_zscores_by_student = {}
         for sid, stats in class_stats.items():
             z = perplexity_service.zscore_against_class(stats, list(class_stats.values()))

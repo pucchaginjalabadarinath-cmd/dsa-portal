@@ -5,7 +5,7 @@ import enum
 from datetime import datetime
 
 from sqlalchemy import (
-    Column, Integer, String, Float, DateTime, ForeignKey, Text, Enum,
+    Column, Integer, String, Float, DateTime, ForeignKey, Text, Enum, JSON,
     UniqueConstraint,
 )
 from sqlalchemy.orm import relationship
@@ -63,6 +63,9 @@ class Question(Base):
     number = Column(Integer, nullable=False)
     description = Column(Text, nullable=False)
     ai_reference_url = Column(String, nullable=True)
+    max_points = Column(Integer, default=100, nullable=False)
+    sections = Column(JSON, default=list)
+    scorer_status = Column(String, default="not_run", nullable=False)
 
     assignment = relationship("Assignment", back_populates="questions")
     submissions = relationship(
@@ -80,6 +83,8 @@ class Submission(Base):
     file_url = Column(String, nullable=False)
     language = Column(String, nullable=False, default="cpp")
     submitted_at = Column(DateTime, default=datetime.utcnow)
+    awarded_points = Column(Integer, nullable=True)
+    section_scores = Column(JSON, default=dict)
 
     question = relationship("Question", back_populates="submissions")
     student = relationship("User", back_populates="submissions")

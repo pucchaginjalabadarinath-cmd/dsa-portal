@@ -89,23 +89,27 @@ def _file_stats_from_code(code: str) -> Dict[str, float]:
             # This is what happens on a fresh local clone before deploy —
             # similarity_service still runs and flags on peer/AI-ref alone.
             print("[perplexity_service] HF_SPACE_URL not set — skipping perplexity signal (score=0)")
-            return {"avg": 0.0, "variance": 0.0, "n_lines": len(lines)}
+            return {"avg": 0.0, "variance": 0.0, "n_lines": len(lines), "ok": False}
         try:
-            resp = requests.post(HF_SPACE_URL, json={"code": code}, timeout=HF_SPACE_TIMEOUT)
+            headers = {}
+            scorer_secret = os.getenv("SCORER_SECRET", "")
+            if scorer_secret:
+                headers["X-Scorer-Secret"] = scorer_secret
+            resp = requests.post(HF_SPACE_URL, json={"code": code}, headers=headers, timeout=HF_SPACE_TIMEOUT)
             resp.raise_for_status()
             data = resp.json()
-            return {"avg": data["avg"], "variance": data["variance"], "n_lines": data["n_lines"]}
+            return {"avg": data["avg"], "variance": data["variance"], "n_lines": data["n_lines"], "ok": True}
         except requests.RequestException as e:
             print(f"[perplexity_service] HF Space call failed ({e}) — skipping perplexity signal (score=0)")
-            return {"avg": 0.0, "variance": 0.0, "n_lines": len(lines)}
+            return {"avg": 0.0, "variance": 0.0, "n_lines": len(lines), "ok": False}
 
     scores = [line_perplexity(ln) for ln in lines]
     scores = [s for s in scores if s is not None]
     if not scores:
-        return {"avg": 0.0, "variance": 0.0, "n_lines": 0}
+        return {"avg": 0.0, "variance": 0.0, "n_lines": 0, "ok": True}
     avg = sum(scores) / len(scores)
     variance = sum((s - avg) ** 2 for s in scores) / len(scores)
-    return {"avg": avg, "variance": variance, "n_lines": len(scores)}
+    return {"avg": avg, "variance": variance, "n_lines": len(scores), "ok": True}
 
 
 def zscore_against_class(student_stats: Dict[str, float], all_class_stats: List[Dict[str, float]]) -> Dict[str, float]:

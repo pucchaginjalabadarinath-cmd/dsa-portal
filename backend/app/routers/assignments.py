@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form
@@ -7,7 +8,7 @@ from app.db import get_db
 from app.models import Assignment, Question, User, RoleEnum
 from app.schemas import AssignmentOut, QuestionOut
 from app.auth import require_role, get_current_user
-from app.storage import upload_file
+from app.storage import upload_file, create_signed_url
 
 router = APIRouter(tags=["assignments"])
 
@@ -48,8 +49,24 @@ def list_assignments(db: Session = Depends(get_db), user: User = Depends(get_cur
     for a in assignments:
         out = AssignmentOut.model_validate(a)
         out.question_count = len(a.questions)
+        out.pdf_signed_url = create_signed_url("assignment-pdfs", a.pdf_url) if a.pdf_url else None
         results.append(out)
     return results
+
+
+@router.get("/assignments/{assignment_id}", response_model=AssignmentOut)
+def get_assignment(
+    assignment_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    a = db.query(Assignment).filter(Assignment.id == assignment_id).first()
+    if not a:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    out = AssignmentOut.model_validate(a)
+    out.question_count = len(a.questions)
+    out.pdf_signed_url = create_signed_url("assignment-pdfs", a.pdf_url) if a.pdf_url else None
+    return out
 
 
 @router.post("/assignments/{assignment_id}/questions", response_model=QuestionOut)
@@ -57,6 +74,8 @@ async def add_question(
     assignment_id: int,
     number: int = Form(...),
     description: str = Form(...),
+    max_points: int = Form(100),
+    sections: str = Form("[]"),
     ai_reference: UploadFile = File(...),
     db: Session = Depends(get_db),
     user: User = Depends(require_role("professor", "ta")),
@@ -64,6 +83,11 @@ async def add_question(
     assignment = db.query(Assignment).filter(Assignment.id == assignment_id).first()
     if not assignment:
         raise HTTPException(status_code=404, detail="Assignment not found")
+
+    try:
+        parsed_sections = json.loads(sections) if sections else []
+    except json.JSONDecodeError:
+        raise HTTPException(status_code=400, detail="Invalid sections JSON")
 
     ai_reference_url = upload_file(
         "ai-references", ai_reference.filename, await ai_reference.read()
@@ -73,11 +97,17 @@ async def add_question(
         number=number,
         description=description,
         ai_reference_url=ai_reference_url,
+        max_points=max_points,
+        sections=parsed_sections,
     )
     db.add(question)
     db.commit()
     db.refresh(question)
-    return question
+    out = QuestionOut.model_validate(question)
+    out.pdf_signed_url = (
+        create_signed_url("assignment-pdfs", assignment.pdf_url) if assignment.pdf_url else None
+    )
+    return out
 
 
 @router.get("/assignments/{assignment_id}/questions", response_model=list[QuestionOut])
@@ -97,3 +127,29 @@ def list_questions(
             out.ai_reference_url = None
         results.append(out)
     return results
+
+
+@router.get("/assignments/{assignment_id}/questions/{question_id}", response_model=QuestionOut)
+def get_question(
+    assignment_id: int,
+    question_id: int,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    assignment = db.query(Assignment).filter(Assignment.id == assignment_id).first()
+    if not assignment:
+        raise HTTPException(status_code=404, detail="Assignment not found")
+    q = (
+        db.query(Question)
+        .filter(Question.id == question_id, Question.assignment_id == assignment_id)
+        .first()
+    )
+    if not q:
+        raise HTTPException(status_code=404, detail="Question not found")
+    out = QuestionOut.model_validate(q)
+    if user.role == RoleEnum.student:
+        out.ai_reference_url = None
+    out.pdf_signed_url = (
+        create_signed_url("assignment-pdfs", assignment.pdf_url) if assignment.pdf_url else None
+    )
+    return out
