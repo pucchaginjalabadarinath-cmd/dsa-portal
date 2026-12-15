@@ -1,115 +1,107 @@
-# DSA Portal — Plagiarism & AI-use Detection
+# CodeForensics — Multi-Signal Code Plagiarism & AI-Authorship Analysis
 
-Team **LL suffering** | Track 2 (Campus) | Can You Hack It?
+[![Live Demo](https://img.shields.io/badge/Live_Demo-Vercel-000000?style=for-the-badge&logo=vercel)](https://dsa-portal-beta.vercel.app)
+[![Backend API](https://img.shields.io/badge/API-FastAPI_on_Render-009688?style=for-the-badge&logo=fastapi)](https://dsa-portal-4uw4.onrender.com/docs)
+[![Inference](https://img.shields.io/badge/GPU_Inference-Modal-7C3AED?style=for-the-badge)](https://modal.com)
+[![Gemini](https://img.shields.io/badge/Audit_Engine-Gemini_3.5_Flash--Lite-4285F4?style=for-the-badge&logo=google)](https://ai.google.dev)
 
-A DSA assignment portal where professors post questions + an AI-generated
-reference solution (hidden from students), students submit code, and after
-the deadline a batch job flags likely-copied or likely-AI-generated
-submissions using two signals: peer/AI-reference code similarity
-(`copydetect`) and per-line perplexity (`PolyCoder-160M`).
+**CodeForensics** is a C/C++ academic code-integrity platform built for university lab submissions and faculty plagiarism review. It combines **token-based Winnowing fingerprinting**, **AI-reference solution anchoring**, **neural token perplexity (`PolyCoder-160M`)**, and **shared-device proxy telemetry**, feeding flagged cases into a **human-in-the-loop `Gemini 3.5 Flash-Lite` forensic workflow** that distinguishes variable renaming from genuine algorithmic differences and generates targeted viva questions.
 
-Full architecture and decisions: see `HANDOFF.md`. Issue-by-issue spec:
-see `ISSUES.md`.
+> **Live Demo Note:** [Open CodeForensics](https://dsa-portal-beta.vercel.app) — Hosted on Render's free tier; the first request after inactivity takes ~30–50 seconds to cold-start.
 
----
+## Interface Preview
 
-## Run it locally (fastest way to see it working)
+| Platform Overview | Faculty Flagged Queue (Peer / AI / Perplexity Breakdown) |
+| :---: | :---: |
+| ![Landing Page](docs/landing.png) | ![Flagged Queue](docs/flagged-queue.png) |
 
-You need Python 3.11+ and Node 18+. No external accounts required for local
-use — auth, DB, and file storage all default to zero-config local backends.
+| Side-by-Side Matched Code Regions | Gemini 3.5 Flash-Lite Forensic Brief & Viva Question |
+| :---: | :---: |
+| ![Code Diff Viewer](docs/code-diff.png) | ![Gemini Forensic Brief](docs/gemini-brief.png) |
 
-### 1. Backend
+## System Architecture
 
-```bash
-cd backend
-python3 -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
-pip install -r requirements.txt
-cp .env.example .env        # defaults already work locally, edit if you want
-uvicorn app.main:app --reload --port 8000
+```mermaid
+flowchart TB
+    subgraph Client["Frontend Layer · React + Vite + Tailwind (Vercel)"]
+        S["Student Portal<br/>Code Submission · Deadlines · Rubric Grades"]
+        F["Faculty Review Console<br/>Risk Matrix · Side-by-Side Diff · Viva Questions"]
+    end
+
+    subgraph Core["Application & Integrity Layer · FastAPI (Render)"]
+        RBAC["Role-Based Access Control<br/>JWT Auth · Institutional Domain Guard"]
+        TEL["Submission Telemetry<br/>Shared-Device & Proxy Flagging"]
+        ORCH["Forensic Batch Orchestrator"]
+    end
+
+    subgraph Engine["Multi-Signal Detection & Triage Pipeline"]
+        WIN["1. Structural Similarity<br/>Token-Based Winnowing Fingerprinting<br/>(Peer-to-Peer & Hidden AI-Reference)"]
+        PPL["2. Neural Perplexity Service<br/>PolyCoder-160M on Modal<br/>Per-Line Surprise & Variance"]
+        LLM["3. Human-in-the-Loop Audit<br/>Gemini 3.5 Flash-Lite + Pydantic<br/>Obfuscation vs. Logic Diff + Viva"]
+    end
+
+    DB[("PostgreSQL & Object Storage")]
+
+    S -->|"C/C++ Source"| RBAC --> TEL --> DB
+    F -->|"Trigger Evaluation"| ORCH
+    ORCH --> WIN
+    ORCH -->|"Async /score"| PPL
+    WIN & PPL -->|"Composite Risk Score"| DB
+    F -->|"Inspect Flagged Pair"| LLM -->|"Schema-Validated JSON"| F
 ```
 
-Backend is now at http://localhost:8000 (interactive docs at
-http://localhost:8000/docs). It creates `backend/dev.db` (SQLite) and a
-`backend/uploads/` folder automatically on first run — nothing else to set up.
+## Preliminary Evaluation (Code Signals)
 
-### 2. Frontend
+Evaluated across **60 labeled C/C++ submission pairs** to measure whether combining AI-reference anchoring and `PolyCoder-160M` perplexity reduces false positives caused by shared C++ boilerplate and standard algorithm templates. *(Note: Evaluates the three code-based signals only, excluding device/IP telemetry.)*
 
-In a second terminal:
+| Pipeline Configuration | Active Signals | F1 Score | False Positives | Impact |
+| :--- | :--- | :---: | :---: | :--- |
+| **Structural-Only Baseline** | Token-Based Winnowing (`copydetect`) | `0.66` | `24` | Over-flags short, idiomatic C/C++ solutions sharing I/O boilerplate |
+| **CodeForensics (Multi-Signal)** | Winnowing + AI-Reference Match + `PolyCoder-160M` Perplexity | **`0.71`** | **`19`** | **+0.05 F1 improvement** and **20.8% reduction in false positives** |
 
-```bash
-cd frontend
-npm install
-cp .env.example .env        # default VITE_API_BASE_URL=http://localhost:8000 is correct
-npm run dev
+## Core Engineering Highlights
+
+* **Multi-Signal Detection Pipeline:**
+  * **Token-Based Winnowing (`copydetect`):** Tokenizes C/C++ source via Pygments and applies k-gram Winnowing fingerprinting to resist whitespace, comment, and identifier-renaming edits across peer pairs and hidden AI-generated reference solutions.
+  * **Decoupled `PolyCoder-160M` Perplexity Worker:** Hosts `NinedayWang/PolyCoder-160M` on **Modal** to score per-line token perplexity and variance without memory overhead on the main FastAPI server.
+* **Schema-Validated AI Triage (`Gemini 3.5 Flash-Lite` + `Pydantic`):**
+  * Enforces strict **Pydantic** response schemas so faculty receive structured audit cards separating cosmetic renaming from logic divergence alongside **code-specific viva questions**.
+* **Classroom Governance & Proxy Guardrails:**
+  * Role-based access control (Professor vs. Student), institutional email domain enforcement, deadline enforcement, rubric grading, and shared-device/IP anomaly flagging.
+
+## Limitations & Ethics
+
+* **Benchmark Sample Size:** The +0.05 F1 improvement and false-positive reduction (`24` $\to$ `19`) are preliminary findings on 60 C/C++ pairs; larger multi-course validation is needed.
+* **Short & Formulaic C++ Code:** Introductory DSA problems share standard headers (`#include <bits/stdc++.h>`) and I/O templates, which can yield low perplexity and high token overlap even on independent solutions.
+* **Shared Campus Wi-Fi Collisions:** Same-IP and device-session telemetry can trigger false flags on shared hostel or lab networks and is surfaced strictly as a soft indicator, never an automated penalty.
+* **Human-in-the-Loop Decision Making:** Automated scores and Gemini viva prompts assist faculty triage only; instructors make all final academic integrity determinations.
+
+## Repository Layout
+
+```text
+├── backend/         # FastAPI service, RBAC, proxy telemetry, batch forensic pipeline, Gemini Pydantic schemas
+├── frontend/        # React, Vite, and Tailwind CSS faculty & student dashboards
+├── modal_worker/    # Containerized PolyCoder-160M perplexity inference service
+└── docs/            # UI screenshots (landing.png, flagged-queue.png, code-diff.png, gemini-brief.png)
 ```
 
-Open http://localhost:5173. Sign up as a professor, create an assignment,
-add a question with an AI-reference solution upload, then sign up a second
-account as a student (different browser / incognito tab) to submit code.
-After a submission or two, go back to the professor account, open the
-question, hit **Run Analysis**, then **View Flagged Students**.
+<details>
+<summary><strong>Local Development Setup (Click to expand)</strong></summary>
 
-`COLLEGE_EMAIL_DOMAIN` in `backend/.env` is blank by default so any email
-works locally — set it to your real college domain before deploying.
-
-The perplexity signal will show as 0% locally until you deploy the HF Space
-(step 3 below) and point `HF_SPACE_URL` at it — everything else (peer
-similarity, AI-reference similarity, the whole UI) works fully without it.
-
-### 3. (Optional but recommended) Perplexity model — Hugging Face Space
-
-This hosts the ~700MB PolyCoder-160M model *outside* the main backend, so
-Render's free tier doesn't OOM.
-
-1. Create a free Hugging Face account -> New Space -> SDK **Docker** -> CPU
-   Basic (free, no card).
-2. Push the contents of `hf_space/` (this repo) as the Space's repo root
-   (`app.py`, `Dockerfile`, `requirements.txt`, `README.md`).
-3. Wait for it to build (~5 min first time — downloads model weights).
-4. Copy the Space's URL, e.g. `https://<you>-polycoder-perplexity.hf.space`,
-   and set `HF_SPACE_URL=https://<you>-polycoder-perplexity.hf.space/score`
-   in `backend/.env`. Restart the backend.
-5. Sanity check: `curl -X POST https://<you>-polycoder-perplexity.hf.space/score -H "Content-Type: application/json" -d '{"code":"int main() { return 0; }"}'`
-   should return `{"avg": ..., "variance": ..., "n_lines": ...}` within
-   ~10-30s (free Spaces cold-start after inactivity).
-
----
-
-## Deploying for real (so others can use it, not just you)
-
-All free tier, no credit card, per `RESOURCES.md`.
-
-1. **Push this repo to GitHub** (new repo, or your team's existing one).
-2. **Database + storage (optional upgrade from local):** create a free
-   Supabase project. Grab its Postgres connection string for
-   `DATABASE_URL`. If you also want Supabase Storage instead of local disk,
-   grab `SUPABASE_URL` + `SUPABASE_SERVICE_KEY`, create a bucket, and set
-   `STORAGE_BACKEND=supabase`.
-3. **Backend -> Render:** New -> Web Service -> connect the GitHub repo,
-   root directory `backend/`, Render auto-detects the `Dockerfile`. Add all
-   env vars from `backend/.env.example` in Render's dashboard (real values
-   this time — `DATABASE_URL`, `JWT_SECRET`, `COLLEGE_EMAIL_DOMAIN`,
-   `HF_SPACE_URL`, `FRONTEND_ORIGIN` = your Vercel URL once you have it).
-   Deploy. Note the resulting URL, e.g. `https://dsa-portal-api.onrender.com`.
-4. **Perplexity model -> Hugging Face Space:** see step 3 above if you
-   haven't already. Point the Render backend's `HF_SPACE_URL` at it.
-5. **Frontend -> Vercel:** New Project -> import the GitHub repo, root
-   directory `frontend/`, framework preset "Vite". Add env var
-   `VITE_API_BASE_URL=https://dsa-portal-api.onrender.com` (your Render
-   URL from step 3). Deploy. Vercel gives you a `https://your-app.vercel.app`
-   URL — that's the link you share.
-6. Go back to Render and set `FRONTEND_ORIGIN` to that Vercel URL (for
-   CORS), redeploy the backend.
-
-That's it — `https://your-app.vercel.app` is the live site. Render's free
-tier spins down after inactivity, so the first request after a while takes
-~30-50s to wake back up; that's normal on free tier, not a bug.
-
-## Repo layout
-
-```
-backend/     FastAPI app (see HANDOFF.md "Repo structure" for the full tree)
-frontend/    React + Vite + Tailwind
-hf_space/    Standalone HF Space app hosting the perplexity model
-cyhi-logs/   Session/decision log — don't edit by hand, cyhi CLI manages it
-```
+1. **Backend (`Python 3.11+`):**
+   ```bash
+   cd backend
+   python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
+   pip install -r requirements.txt
+   cp .env.example .env
+   uvicorn app.main:app --reload --port 8000
+   ```
+2. **Frontend (`Node 18+`):**
+   ```bash
+   cd frontend
+   npm install
+   cp .env.example .env
+   npm run dev
+   ```
+3. **Optional Workers:** Set `HF_SPACE_URL` (Modal perplexity endpoint) and `GEMINI_API_KEY` in `backend/.env`.
+</details>
